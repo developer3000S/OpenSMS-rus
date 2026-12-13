@@ -81,11 +81,25 @@ build_android() {
     else
         cmd=(android release)
     fi
+    # Проверка наличия Cython (требуется buildozer/Kivy)
+    ensure_venv
+    if ! "$VENV/bin/python" -c "import Cython" 2>/dev/null \
+        || ! "$VENV/bin/cython" --version >/dev/null 2>&1; then
+        info "Cython не найден, установка..."
+        "$VENV/bin/pip" install Cython==0.29.36 || die "Не удалось установить Cython."
+    fi
     info "Запуск buildozer: ${cmd[*]}"
+    # Без VIRTUAL_ENV buildozer добавляет pip флаг --user, что внутри venv
+    # приводит к ошибке "User site-packages are not visible in this virtualenv".
+    export VIRTUAL_ENV="$VENV"
+    # Указываем системный CA-бандл, т.к. Python из Framework не видит /etc/ssl/cert.pem
+    if [ -f /etc/ssl/cert.pem ]; then
+        export SSL_CERT_FILE=/etc/ssl/cert.pem
+    fi
     if [ -x "$VENV/bin/buildozer" ]; then
-        (cd "$APP" && exec "$VENV/bin/buildozer" "${cmd[@]}" "$@")
+        (cd "$APP" && export PATH="$VENV/bin:$PATH" && exec "$VENV/bin/buildozer" "${cmd[@]}" "$@")
     elif command -v buildozer >/dev/null 2>&1; then
-        (cd "$APP" && exec buildozer "${cmd[@]}" "$@")
+        (cd "$APP" && export PATH="$VENV/bin:$PATH" && exec buildozer "${cmd[@]}" "$@")
     else
         die "buildozer не найден. Сначала выполните: ./build.sh deps"
     fi
@@ -118,19 +132,13 @@ case "${1:-menu}" in
     run-linux|run|linux) run_linux ;;
     android-debug|debug|android_debug)
         check_python3
-        extra=()
-        if [ "${2:-}" = "--" ]; then shift 2; for a in "$@"; do extra+=("$a"); done
-        else for a in "${@:2}"; do extra+=("$a"); done
-        fi
-        build_android debug "${extra[@]}" ;;
+        if [ "${2:-}" = "--" ]; then shift 2; else shift; fi
+        build_android debug "$@" ;;
 
     android-release|release|android_release)
         check_python3
-        extra=()
-        if [ "${2:-}" = "--" ]; then shift 2; for a in "$@"; do extra+=("$a"); done
-        else for a in "${@:2}"; do extra+=("$a"); done
-        fi
-        build_android release "${extra[@]}" ;;
+        if [ "${2:-}" = "--" ]; then shift 2; else shift; fi
+        build_android release "$@" ;;
 
     -*) usage; exit 0 ;;
     *) echo "Неизвестная команда: $1"; usage; exit 1 ;;
