@@ -1,44 +1,44 @@
 <p align="center"><img width="20%" src="app/data/images/favicont512.png" /></p>
 
 # 📨 OpenSMS
-An open-source solution to host a `SMS` API server locally.
+Открытое решение для хостинга API `SMS` локально.
 
 <details>
   <summary>Keeping things simple</summary>
 
-  - It is meant to be used with a backend or application layer in the local network while `OpenSMS` serves as the SMS gateway / API.
+  - Оно предназначено для использования с бэкендом или приложением в локальной сети, где `OpenSMS` служит шлюзом / API для SMS.
   - To keep it simple, rate limiting or other restrictions may be applied at the application layer (not adding in `OpenSMS` app itself).
   - It uses the default `SIM` for sending sms as set in the android settings.
 </details>
 
 
 ### 🤔 Why would you choose our app? (Features)
-👉 Turns your `Android` phone into a SMS API server. <br>
-👉 Open-source, No advertisements and privacy focused.
+👉 Превращает ваш телефон `Android` в API-сервер для SMS. <br>
+👉 Открытый исходный код, без рекламы и с фокусом на приватность.
 
 ## 💰 Sponsor Me
-You can buy me a coffee via [this link](https://www.paypal.com/paypalme/soomnathsdas) or tap on below image. Thank you 🙏. <br>
+Вы можете купить мне кофе по [этой ссылке](https://www.paypal.com/paypalme/soomnathsdas) или нажать на изображение ниже. Спасибо 🙏. <br>
 <a href="https://www.paypal.com/paypalme/soomnathsdas"><img src="./docs/images/donate.svg" height="40"></a>
 
-## 📽️ Demo
+## 📽️ Демо
 You can click on the below Image or this [Youtube Link](https://www.youtube.com/watch?v=wNXH_3onjfg) to see the demo. Please let me know in the comments, how do you feel about this App. <br>
 
 <a href="https://www.youtube.com/watch?v=wNXH_3onjfg"><img src="docs/images/OpenSmsThumb.webp" width="70%"></a>
 
-## 🧑‍💻 Quickstart Guide
+## 🧑‍💻 Быстрый старт
 
-### 📱 Download & Run the Android App
-1. You can check the [Releases](https://github.com/daslearning-org/OpenSMS/releases) and downlaod the latest version of the android app on your phone.
-2. You may need to disable (temporarily) `Play Protect` from your `Play Store` settings.
-3. Install the App & launch.
-4. Grant the permissions.
-5. Android might block `sms` permission. Go to `Settings` > `Apps` > `OpenSMS` > Tap on three vertical-dots at top-right corner > `Allow restricted access`.
-6. Then grant `SMS` permission from the settings window.
-7. Relaunch the app. 
-8. Click `Start Server`. It will then prompt you to generate an API Key for the first time. Generate and store it securely.
+### 📱 Скачайте и запустите Android-приложение
+1. Вы можете проверить [Релизы](https://github.com/daslearning-org/OpenSMS/releases) и скачать последнюю версию Android-приложения на свой телефон.
+2. Возможно, вам придётся временно отключить `Play Protect` в настройках `Play Store`.
+3. Установите приложение и запустите его.
+4. Предоставьте разрешения.
+5. Android может заблокировать разрешение `sms`. Перейдите в `Настройки` > `Приложения` > `OpenSMS` > Нажмите на три точки в правом верхнем углу > `Разрешить ограниченный доступ`.
+6. Затем предоставьте разрешение `SMS` в окне настроек.
+7. Перезапустите приложение. 
+8. Нажмите `Запустить сервер`. Приложение предложит сгенерировать API-ключ в первый раз. Сгенерируйте и сохраните его безопасно.
 
-### 🧪 Test API endpoint
-Find the network address of your device and you may test out the API. Sample given below.
+### 🧪 Тест API-эндпоинта
+Найдите сетевой адрес вашего устройства и протестируйте API. Пример ниже.
 
 ```bash
 curl -i -X POST 'http://127.0.0.1:9292/sms/' \
@@ -47,36 +47,36 @@ curl -i -X POST 'http://127.0.0.1:9292/sms/' \
     -d '{"number": "+1234567890", "text": "Hello from OpenSMS API!"}'
 ```
 
-## 📚 Tech Stack Used
+## 📚 Используемый стек технологий
 
-### Python stack
-It works on `Android` and will bring this to `Linux` & `Windows` too.
-- [FastAPI](https://github.com/fastapi/fastapi) for the API layer.
-- [KivyMD](https://github.com/kivymd/kivymd) and few [Kivy](https://github.com/kivy) components for the UI and building the app.
-- SMS via [pyjnius](https://github.com/kivy/pyjnius) on `Android`.
+### Стек Python
+Работает на `Android` и будет перенесён на `Linux` и `Windows`.
+- [FastAPI](https://github.com/fastapi/fastapi) для API-слоя.
+- [KivyMD](https://github.com/kivymd/kivymd) и несколько компонентов [Kivy](https://github.com/kivy) для интерфейса и сборки приложения.
+- SMS через [pyjnius](https://github.com/kivy/pyjnius) на `Android`.
 
-### 📋 Future plans
+### 📋 Будущие планы
 
-1. Bring this SMS API option to Desktop platforms. We will leverage [Quectel EC200U](https://www.quectel.com/product/lte-ec200u-series/) based USB development boards to send SMS.
+1. Принести этот вариант SMS API на платформу ПК. Будем использовать USB-платы разработки на базе [Quectel EC200U](https://www.quectel.com/product/lte-ec200u-series/) для отправки SMS.
 
 
-## 💌 Contact Details
-- Developer & Author: [Somnath Das](https://cv.daslearning.in/)
-- [Contact Us](https://daslearning.in/contact/)
+## 💌 Контактная информация
+- Разработчик и автор: [Somnath Das](https://cv.daslearning.in/)
+- [Связаться с нами](https://daslearning.in/contact/)
 
 -----
 
 ## 🧩 Building your app from code
 
 ### 📱 Build Android App
-A Linux environment is recommended for the app development. If you are on Windows, you may use `WSL` or any `Virtual Machine`.
+Рекомендуется Linux-среда для разработки приложения. Если вы на Windows, вы можете использовать `WSL` или любую виртуальную машину.
 
 ```bash
-# add the python repository (Optional: if you want some other versions)
+# добавить репозиторий Python (опционально: если нужны другие версии)
 sudo add-apt-repository ppa:deadsnakes/ppa
 sudo apt update
 
-# install all dependencies.
+# установить все зависимости.
 sudo apt install -y ant autoconf automake ccache cmake g++ gcc lbzip2 libffi-dev libltdl-dev libtool libssl-dev make openjdk-17-jdk patch patchelf pkg-config unzip wget zip git python3 python3-venv python3-dev libcairo2-dev pkg-config libjpeg-dev zlib1g-dev
 
 # optionally you may check the java installation with below commands
@@ -96,7 +96,7 @@ buildozer android debug # this may take a good amount of time for the first time
 
 -----
 
-### Linux Dependencies for build
+### Зависимости Linux для сборки
 ```bash
 sudo apt install libcairo2-dev pkg-config python3-dev
 sudo apt-get install libjpeg-dev zlib1g-dev

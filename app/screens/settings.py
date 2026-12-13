@@ -38,7 +38,7 @@ Builder.load_string('''
                 icon: "floppy"
                 color: "white"
             MDButtonText:
-                text: "Save"
+                text: "Сохранить"
                 color: "white"
 
         MDButton:
@@ -49,7 +49,7 @@ Builder.load_string('''
                 icon: "undo"
                 color: "white"
             MDButtonText:
-                text: "Reset"
+                text: "Сбросить"
                 color: "white"
 
     MDScrollView:
@@ -64,9 +64,9 @@ Builder.load_string('''
                 MDListItemLeadingIcon:
                     icon: "rocket-launch"
                 MDListItemHeadlineText:
-                    text: "Auto Start API Server"
+                    text: "Автозапуск API-сервера"
                 MDListItemSupportingText:
-                    text: "Starts when app is launched"
+                    text: "Запускается при запуске приложения"
                 #MDListItemTertiaryText:
                 #    text: "Tertiary text"
                 MDSwitch:
@@ -83,11 +83,11 @@ Builder.load_string('''
                 MDListItemLeadingIcon:
                     icon: "server-network"
                 MDListItemHeadlineText:
-                    text: "Port Number"
+                    text: "Номер порта"
                 MDListItemSupportingText:
                     text: "(1025 - 65535)"
                 MDListItemTertiaryText:
-                    text: "Restart the server"
+                    text: "Перезапустите сервер"
                 MDTextField:
                     id: port_no_inp
                     mode: "outlined"
@@ -97,11 +97,11 @@ Builder.load_string('''
                 MDListItemLeadingIcon:
                     icon: "key"
                 MDListItemHeadlineText:
-                    text: "API Key"
+                    text: "API-ключ"
                 MDListItemSupportingText:
-                    text: "Generate New API Key"
+                    text: "Создать новый API-ключ"
                 MDListItemTertiaryText:
-                    text: "Old key will not work"
+                    text: "Старый ключ перестанет работать"
                 MDFabButton:
                     icon: "autorenew"
                     style: "small"

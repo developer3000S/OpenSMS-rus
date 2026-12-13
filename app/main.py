@@ -252,27 +252,27 @@ class OpenSmsApp(MDApp):
                         if server_stat == "started":
                             if not self.api_started:
                                 self.api_started = True
-                                api_srv_lbl.text = f"API Server running on port: {self.req_template["port"]}"
+                                api_srv_lbl.text = f"API-сервер работает на порту: {self.req_template["port"]}"
                                 api_srv_btn.btn_icon = "stop"
-                                api_srv_btn.btn_txt = "Stop Server"
+                                api_srv_btn.btn_txt = "Остановить сервер"
                                 api_srv_btn.md_bg_color = "orange"
                                 Clock.schedule_once(lambda dt: self.update_api_details())
                                 #Clock.schedule_once(lambda dt: self.show_toast_msg("API Server Started"))
                         elif server_stat == "stopped":
                             if self.api_started:
                                 self.api_started = False
-                                api_srv_lbl.text = "API Server is not running"
+                                api_srv_lbl.text = "API-сервер не запущен"
                                 api_srv_btn.btn_icon = "play"
-                                api_srv_btn.btn_txt = "Start Server"
+                                api_srv_btn.btn_txt = "Запустить сервер"
                                 api_srv_btn.md_bg_color = "green"
                                 Clock.schedule_once(lambda dt: self.clear_api_details())
                                 #Clock.schedule_once(lambda dt: self.show_toast_msg("API Server Stopped"))
                     else:
-                        api_srv_lbl.text = "Unable to get response from service"
+                        api_srv_lbl.text = "Не удалось получить ответ от сервиса"
                 except Exception as e:
                     print(f"Error while reading resp: {e}")
             else:
-                api_srv_lbl.text = "RESP Path doesn't exist!"
+                api_srv_lbl.text = "Файл ответа не найден!"
             time.sleep(2)
 
     def write_app_conf(self):
@@ -363,7 +363,7 @@ class OpenSmsApp(MDApp):
                     break
             if usr_deny_flag:
                 # User denied twice / blocked permanently! Show redirect popup.
-                print("Permission is denied by user!")
+                print("Разрешение отклонено пользователем!")
                 Clock.schedule_once(lambda dt: self.show_settings_popup())
 
     def show_settings_popup(self):
@@ -371,14 +371,14 @@ class OpenSmsApp(MDApp):
             Widget(),
             MDButton(
                 MDButtonText(
-                    text="Cancel"
+                    text="Отмена"
                 ),
                 style="text",
                 on_release=self.txt_dialog_closer
             ),
             MDButton(
                 MDButtonText(
-                    text="Already granted",
+                    text="Уже предоставлено",
                     theme_text_color= "Custom",
                     text_color= "orange"
                 ),
@@ -387,7 +387,7 @@ class OpenSmsApp(MDApp):
             ),
             MDButton(
                 MDButtonText(
-                    text="Open Settings",
+                    text="Открыть настройки",
                     theme_text_color= "Custom",
                     text_color= "green"
                 ),
@@ -397,8 +397,8 @@ class OpenSmsApp(MDApp):
             spacing="8dp",
         )
         self.show_text_dialog(
-            "Permissions Missing",
-            "You need to grant the SMS & Notifications permissions from Settings.",
+            "Отсутствуют разрешения",
+            "Необходимо предоставить разрешения на отправку SMS и уведомления в настройках.",
             None,
             buttons
         )
@@ -435,7 +435,7 @@ class OpenSmsApp(MDApp):
             Widget(),
             MDButton(
                 MDButtonText(
-                    text="Cancel"
+                    text="Отмена"
                 ),
                 style="text",
                 on_release=self.txt_dialog_closer
@@ -452,8 +452,8 @@ class OpenSmsApp(MDApp):
             spacing="8dp",
         )
         self.show_text_dialog(
-            "Generate API Key",
-            "Do you want to generate the a new API key? This will make old keys invalid.",
+            "Создать API-ключ",
+            "Хотите сгенерировать новый API-ключ? Старые ключи перестанут действовать.",
             None,
             buttons
         )
@@ -472,14 +472,14 @@ class OpenSmsApp(MDApp):
                 Widget(),
                 MDButton(
                     MDButtonText(
-                        text="Cancel"
+                        text="Отмена"
                     ),
                     style="text",
                     on_release=self.txt_dialog_closer
                 ),
                 MDButton(
                     MDButtonText(
-                        text="Copy",
+                        text="Скопировать",
                         theme_text_color= "Custom",
                         text_color= "green"
                     ),
@@ -489,19 +489,19 @@ class OpenSmsApp(MDApp):
                 spacing="8dp",
             )
             self.show_text_dialog(
-                "Your New API Key",
-                "The key is already copied, you can paste anywhere. This screen appears only once, make sure you copy the key securely!",
+                "Ваш новый API-ключ",
+                "Ключ уже скопирован, вы можете вставить его в любое место. Этот экран появляется только один раз, обязательно скопируйте ключ и храните его в надёжном месте!",
                 custom,
                 buttons
             )
         else:
-            Clock.schedule_once(lambda dt: self.show_toast_msg("Failed to generate API key, try again!", is_error=True))
+            Clock.schedule_once(lambda dt: self.show_toast_msg("Не удалось сгенерировать API-ключ, попробуйте снова!", is_error=True))
 
     def copy_api_key(self, instance=None):
         if self.api_key:
             Clipboard.copy(self.api_key)
         self.txt_dialog_closer()
-        Clock.schedule_once(lambda dt: self.show_toast_msg("API Key has been copied, store it securely."))
+        Clock.schedule_once(lambda dt: self.show_toast_msg("API-ключ скопирован, храните его в надёжном месте."))
 
     def api_doc_link(self, instance=None):
         port_no = self.config_template["port"]
@@ -530,7 +530,7 @@ class OpenSmsApp(MDApp):
                 self.req_template["port"] = port_no
         print(f"Service on start: {self.config_template["boot"]}, port: {self.config_template["port"]}")
         Thread(target=self.write_app_conf, daemon=True).start()
-        Clock.schedule_once(lambda dt: self.show_toast_msg("Settings has been saved."))
+        Clock.schedule_once(lambda dt: self.show_toast_msg("Настройки сохранены."))
 
     def refresh_settings_view(self):
         auto_start_sw = self.root.ids.settings_scr.ids.auto_start_sw
@@ -547,10 +547,10 @@ class OpenSmsApp(MDApp):
             "boot": False,
         }
         self.req_template["port"] = 9292
-        print("Settings reset has been done!")
+        print("Настройки сброшены!")
         self.refresh_settings_view()
         Thread(target=self.write_app_conf, daemon=True).start()
-        Clock.schedule_once(lambda dt: self.show_toast_msg("Settings reset has been done!"))
+        Clock.schedule_once(lambda dt: self.show_toast_msg("Настройки сброшены!"))
 
     ## App or UI related things
     def acquire_wakelock(self):
@@ -660,7 +660,7 @@ class OpenSmsApp(MDApp):
 
     # run on app exit
     def on_stop(self):
-        print("Exiting the app...")
+        print("Выход из приложения...")
         if platform == "android":
             #self.stop_service()
             self.release_wakelock()

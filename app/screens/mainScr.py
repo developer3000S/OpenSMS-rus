@@ -75,7 +75,7 @@ Builder.load_string('''
                 md_bg_color: "#17345c"
 
                 MDLabel:
-                    text: "SMS API / GATEWAY"
+                    text: "SMS API / ШЛЮЗ"
                     font_style: "Headline"
                     role: "small"
                     theme_text_color: "Custom"
@@ -83,7 +83,7 @@ Builder.load_string('''
                     adaptive_height: True
 
                 MDLabel:
-                    text: "Status"
+                    text: "Статус"
                     font_style: "Label"
                     role: "medium"
                     theme_text_color: "Custom"
@@ -92,7 +92,7 @@ Builder.load_string('''
 
                 MDLabel:
                     id: api_srv_lbl
-                    text: "API Server is not running"
+                    text: "API-сервер не запущен"
                     font_style: "Body"
                     role: "medium"
                     theme_text_color: "Custom"
@@ -140,12 +140,12 @@ class AppHomeBox(MDBoxLayout):
 
 class ButtonControl(MDButton):
     btn_icon = StringProperty("play")
-    btn_txt = StringProperty("Start Server")
+    btn_txt = StringProperty("Запустить сервер")
     btn_colour = "green"
 
 class DocButton(MDButton):
     btn_icon = StringProperty("file-document-check")
-    btn_txt = StringProperty("API Docs")
+    btn_txt = StringProperty("Документация API")
     btn_colour = "#d5b9eb"
 
 class EndPointUrl(MDListItem):

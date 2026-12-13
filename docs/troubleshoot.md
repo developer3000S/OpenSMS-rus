@@ -1,8 +1,8 @@
-# Debug app problems
+# Отладка проблем с приложением
 
-## App crash with kivymd 2.x
+## Сбой приложения с kivymd 2.x
 
-- Debug steps
+- Шаги отладки
 
 ```bash
 adb logcat -c
@@ -13,7 +13,7 @@ adb shell getprop ro.product.manufacturer
 adb shell getprop ro.product.model
 ```
 
-- Check the service logs
+- Проверить логи сервиса
 
 ```bash
 adb shell ps | grep opensms
