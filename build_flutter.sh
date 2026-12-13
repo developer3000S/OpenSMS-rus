@@ -62,6 +62,14 @@ info() {
 check_flutter() {
     command -v flutter >/dev/null 2>&1 || die "flutter не найден. Установите Flutter SDK и добавьте его в PATH."
     [ -d "$APP" ] || die "Каталог Flutter-проекта не найден: $APP"
+    # Зеркальные env-переменные (FLUTTER_STORAGE_BASE_URL/PUB_HOSTED_URL на
+    # *.flutter-io.cn) периодически недоступны (HTTP 522) и роняют загрузку
+    # движка/артефактов Gradle. Форсим официальные CDN, если пользователь
+    # явно не попросил оставить своё зеркало (OPENSMS_KEEP_FLUTTER_MIRRORS=1).
+    if [ "${OPENSMS_KEEP_FLUTTER_MIRRORS:-}" != "1" ]; then
+        export FLUTTER_STORAGE_BASE_URL="https://storage.googleapis.com"
+        export PUB_HOSTED_URL="https://pub.dev"
+    fi
 }
 
 ensure_pub_get() {

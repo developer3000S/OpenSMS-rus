@@ -44,6 +44,7 @@ curl -i -X POST 'http://127.0.0.1:9292/sms/' \
 ### Частые проблемы сборки
 - `flutter pub get` не проходит: проверьте версию Flutter (`flutter --version`, нужна 3.38+).
 - Android-сборка падает на foreground_task: проверены версии `flutter_foreground_task ^10.0.0`, Kotlin 1.9.10+ и Gradle 8.6+ (см. README пакета).
+- Gradle падает на `Could not download …armeabi_v7a_debug…jar` / `Received status code 522`: в окружении задано зеркало `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn` и оно недоступно. `build_flutter.sh` форсит официальные CDN (`storage.googleapis.com`, `pub.dev`) сам; при прямых вызовах `flutter build` нужно: `FLUTTER_STORAGE_BASE_URL=https://storage.googleapis.com PUB_HOSTED_URL=https://pub.dev flutter build apk`. Оставить зеркало можно, выставив `OPENSMS_KEEP_FLUTTER_MIRRORS=1` перед `./build_flutter.sh`.
 - Платформа не собрана («каталог не найден» в `build_flutter.sh`): создайте её командой `cd flutter_app && flutter create --platforms=<name> .`.
 
 ---
