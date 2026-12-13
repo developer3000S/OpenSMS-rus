@@ -41,6 +41,11 @@ share/python-wheels/
 *.egg
 MANIFEST
 
+# Flutter app sources live under flutter_app/lib/ — the Python lib/ rule
+# above must not swallow them.
+/flutter_app/lib/
+!flutter_app/lib/
+
 # PyInstaller
 #   Usually these files are written by a python script from a template
 #   before PyInstaller builds the exe, so as to inject date/other infos into it.
