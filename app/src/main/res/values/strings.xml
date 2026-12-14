@@ -1,0 +1,73 @@
+<resources>
+    <string name="app_name">OpenSMS</string>
+
+    <!-- Navigation -->
+    <string name="nav_sms">SMS</string>
+    <string name="nav_settings">Настройки</string>
+    <string name="nav_logs">Логи</string>
+    <string name="action_refresh_status">Обновить статус</string>
+
+    <!-- Home / Server Status -->
+    <string name="home_gateway_title">SMS API / ШЛЮЗ</string>
+    <string name="home_status_label">Статус</string>
+    <string name="status_running">API-сервер работает на порту: %1$d</string>
+    <string name="status_starting">Запуск сервера…</string>
+    <string name="status_stopping">Остановка сервера…</string>
+    <string name="status_bind_error">Ошибка привязки порта %1$d</string>
+    <string name="status_stopped">API-сервер не запущен</string>
+    <string name="btn_start_server">Запустить сервер</string>
+    <string name="btn_stop_server">Остановить сервер</string>
+    <string name="error_start_server">Не удалось запустить сервер</string>
+    <string name="api_endpoints_title">API Endpoints</string>
+    <string name="endpoint_localhost">localhost</string>
+    <string name="endpoint_wifi">WiFi: %1$s</string>
+    <string name="endpoint_ethernet">Eth: %1$s</string>
+    <string name="endpoint_lan">LAN: %1$s</string>
+    <string name="btn_api_docs">Документация API</string>
+    <string name="copied_snackbar">Скопировано: %1$s</string>
+    <string name="copy_url_cd">Скопировать URL %1$s</string>
+    <string name="api_key_missing_banner">API-ключ ещё не создан. Перейдите в Настройки, чтобы сгенерировать ключ для авторизации запросов.</string>
+    <string name="btn_go_to_settings">Создать ключ</string>
+    <string name="permissions_missing_banner">Для отправки и чтения SMS требуются разрешения SMS.</string>
+    <string name="btn_grant_permissions">Выдать разрешения</string>
+
+    <!-- Settings -->
+    <string name="btn_save">Сохранить</string>
+    <string name="btn_reset">Сбросить</string>
+    <string name="settings_saved">Настройки сохранены.</string>
+    <string name="settings_reset">Настройки сброшены!</string>
+    <string name="settings_invalid_port">Порт должен быть от 1025 до 65535</string>
+    <string name="settings_autostart_title">Автозапуск API-сервера</string>
+    <string name="settings_autostart_subtitle">Запускается при запуске приложения</string>
+    <string name="settings_port_title">Номер порта</string>
+    <string name="settings_port_subtitle">(1025 - 65535) • Перезапустите сервер</string>
+    <string name="settings_port_hint">9292</string>
+    <string name="settings_apikey_title">API-ключ</string>
+    <string name="settings_apikey_subtitle">Старый ключ перестанет работать</string>
+    <string name="settings_apikey_active">Ключ настроен (хранится SHA-256 хэш)</string>
+    <string name="settings_apikey_none">Ключ не задан</string>
+    <string name="cd_generate_api_key">Создать новый API-ключ</string>
+    <string name="dialog_confirm_key_title">Создать API-ключ</string>
+    <string name="dialog_confirm_key_message">Хотите сгенерировать новый API-ключ? Старые ключи перестанут действовать.</string>
+    <string name="btn_cancel">Отмена</string>
+    <string name="btn_generate">Generate</string>
+    <string name="dialog_new_key_title">Ваш новый API-ключ</string>
+    <string name="dialog_new_key_message">Ключ уже скопирован, вы можете вставить его в любое место. Этот экран появляется только один раз, обязательно скопируйте ключ и храните его в надёжном месте!</string>
+    <string name="btn_copy">Скопировать</string>
+
+    <!-- Logs -->
+    <string name="cd_refresh_logs">Обновить</string>
+    <string name="cd_copy_logs">Скопировать логи</string>
+    <string name="cd_clear_logs">Очистить логи</string>
+    <string name="logs_copied">Логи скопированы</string>
+    <string name="logs_cleared">Логи очищены</string>
+    <string name="logs_empty">Логов пока нет!</string>
+
+    <!-- Foreground Service Notification -->
+    <string name="notif_channel_name">OpenSMS Service</string>
+    <string name="notif_channel_desc">OpenSMS API server is running</string>
+    <string name="notif_title">OpenSMS API</string>
+    <string name="notif_starting">Starting server on port %1$d…</string>
+    <string name="notif_running">Server running on port %1$d</string>
+    <string name="notif_action_stop">Остановить</string>
+</resources>
