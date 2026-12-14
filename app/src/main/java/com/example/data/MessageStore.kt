@@ -69,6 +69,12 @@ class MessageStore(smsDir: File) {
         persistLocked()
     }
 
+    fun delete(id: String): Boolean = synchronized(lock) {
+        val removed = messages.removeAll { it.id == id }
+        if (removed) persistLocked()
+        removed
+    }
+
     fun recordEvent(id: String, eventStatus: String, detail: String? = null): SmsMessage? =
         synchronized(lock) {
             val target = messages.firstOrNull { it.id == id } ?: return@synchronized null

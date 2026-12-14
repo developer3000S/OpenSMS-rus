@@ -53,7 +53,8 @@ class MainViewModel(
     fun requiredPermissions(): Array<String> {
         val list = mutableListOf(
             Manifest.permission.SEND_SMS,
-            Manifest.permission.READ_SMS
+            Manifest.permission.READ_SMS,
+            Manifest.permission.RECEIVE_SMS
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             list.add(Manifest.permission.POST_NOTIFICATIONS)

@@ -1,6 +1,7 @@
 package com.example.server
 
 import com.example.data.WebhookStore
+import com.example.domain.IncomingMessage
 import com.example.domain.SmsMessage
 import com.example.domain.WebhookSubscription
 import kotlinx.coroutines.CoroutineScope
@@ -9,6 +10,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -22,11 +25,14 @@ import java.time.Instant
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class WebhookPayload(
     val event: String,
     val timestamp: String,
     val message: SmsMessage? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val inboxMessage: IncomingMessage? = null,
     val detail: String? = null
 )
 
@@ -136,6 +142,32 @@ class WebhookDispatcher(
             timestamp = Instant.now().toString(),
             message = message,
             detail = detail
+        )
+        for (sub in targets) {
+            scope.launch {
+                val result = deliver(sub, payload)
+                if (result.ok) {
+                    log("Webhook ${sub.id} delivered (${result.statusCode})")
+                } else {
+                    log(
+                        "Webhook ${sub.id} failed after ${result.attempts} attempts: " +
+                            (result.error ?: result.statusCode?.toString() ?: "unknown")
+                    )
+                }
+            }
+        }
+    }
+
+    fun notifyIncoming(incomingMessage: IncomingMessage) {
+        val event = "sms.received"
+        val targets = store.forEvent(event)
+        if (targets.isEmpty()) return
+        val payload = WebhookPayload(
+            event = event,
+            timestamp = Instant.now().toString(),
+            message = null,
+            inboxMessage = incomingMessage,
+            detail = null
         )
         for (sub in targets) {
             scope.launch {

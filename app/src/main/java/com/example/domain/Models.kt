@@ -163,3 +163,11 @@ data class ApiKeyEntry(
     val name: String = AppConfig.APP_NAME,
     val scopes: List<String> = listOf("sms:write")
 )
+
+@Serializable
+data class HealthStatus(
+    val status: String,
+    val uptimeSeconds: Long,
+    val port: Int,
+    val transportReady: Boolean
+)

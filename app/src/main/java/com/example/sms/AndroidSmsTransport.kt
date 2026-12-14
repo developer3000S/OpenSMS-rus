@@ -32,6 +32,11 @@ class AndroidSmsTransport(private val context: Context) : SmsTransport {
     )
     override val deliveryReports: Flow<Pair<String, DeliveryOutcome>> = deliveryReportsFlow.asSharedFlow()
 
+    private val incomingMessagesFlow = MutableSharedFlow<IncomingMessage>(
+        extraBufferCapacity = 64
+    )
+    override val incomingMessages: Flow<IncomingMessage> = incomingMessagesFlow.asSharedFlow()
+
     private val deliveryOutcomes = ConcurrentHashMap<String, DeliveryOutcome>()
     private val pendingSentParts = ConcurrentHashMap<String, Int>()
     private val pendingDeliveredParts = ConcurrentHashMap<String, Int>()
@@ -53,6 +58,31 @@ class AndroidSmsTransport(private val context: Context) : SmsTransport {
         }
     }
 
+    private val smsReceivedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+            val pdus = runCatching { Telephony.Sms.Intents.getMessagesFromIntent(intent) }.getOrNull()
+                ?: return
+            if (pdus.isEmpty()) return
+            val grouped = linkedMapOf<String, StringBuilder>()
+            var latestTs = System.currentTimeMillis()
+            for (sms in pdus) {
+                val sender = sms.displayOriginatingAddress ?: sms.originatingAddress ?: ""
+                grouped.getOrPut(sender) { StringBuilder() }.append(sms.messageBody ?: "")
+                if (sms.timestampMillis > 0L) latestTs = sms.timestampMillis
+            }
+            for ((sender, bodyBuilder) in grouped) {
+                val msg = IncomingMessage(
+                    id = "sms_rx_${latestTs}_${sender.hashCode().toUInt()}",
+                    sender = sender,
+                    body = bodyBuilder.toString(),
+                    receivedAt = Instant.ofEpochMilli(latestTs).toString()
+                )
+                incomingMessagesFlow.tryEmit(msg)
+            }
+        }
+    }
+
     fun register() {
         if (registered) return
         ContextCompat.registerReceiver(
@@ -67,6 +97,12 @@ class AndroidSmsTransport(private val context: Context) : SmsTransport {
             IntentFilter(ACTION_DELIVERED),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        ContextCompat.registerReceiver(
+            context,
+            smsReceivedReceiver,
+            IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
+            ContextCompat.RECEIVER_EXPORTED
+        )
         registered = true
     }
 
@@ -74,6 +110,7 @@ class AndroidSmsTransport(private val context: Context) : SmsTransport {
         if (!registered) return
         runCatching { context.unregisterReceiver(sentReceiver) }
         runCatching { context.unregisterReceiver(deliveredReceiver) }
+        runCatching { context.unregisterReceiver(smsReceivedReceiver) }
         registered = false
     }
 

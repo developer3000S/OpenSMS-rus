@@ -1,19 +1,20 @@
 # OpenSMS — API
 
-HTTP API локального SMS-шлюза (Flutter-версия, `flutter_app/`). Сервер по
+HTTP API локального SMS-шлюза (Android Kotlin + Ktor CIO). Сервер по
 умолчанию слушает порт **9292** (`config/config.json` → `port`).
 
 ## Общие положения
 
 - **Base URL:** `http://<хост>:9292` (localhost или IP устройства в LAN).
+- **Trailing slash:** маршруты принимаются как со слэшем на конце, так и без него (`/sms/` ≡ `/sms`, `/sms/messages/` ≡ `/sms/messages`).
 - **Авторизация:** все эндпоинты `/sms/*`, кроме явно отмеченных, требуют
   заголовок `Authorization: Bearer <api-key>`. Ключ создаётся в настройках
   приложения; сервер хранит только его SHA-256 хэш (`config/keys.json`).
-- **Формат:** JSON, `Content-Type: application/json`. Даты — ISO-8601 UTC.
+- **Формат:** JSON в UTF-8, `Content-Type: application/json` (поддерживается даже без явного `; charset=utf-8`). Даты — ISO-8601 UTC.
 - **Ошибки:** `{"detail": "..."}`:
   - `401 Invalid or expired API key` — нет/неверный ключ;
   - `400` — невалидный JSON, номер вне E.164, отсутствующий `text` и т. п.;
-  - `404` — ресурс не найден; `409` — недопустимый переход статуса;
+  - `404` — ресурс не найден; `409` — недопустимый переход статуса или удаление активного сообщения;
   - `501 {"detail": "... API is not enabled"}` — блок отключён (без хранилища).
 
 ## Номера и текст
@@ -52,19 +53,30 @@ curl -i -X POST 'http://127.0.0.1:9292/control/' \
 # 200 {"ping": 1}
 ```
 
+### GET /health — состояние сервиса
+
+Проверка доступности сервера без авторизации.
+
+```bash
+curl -i 'http://127.0.0.1:9292/health'
+# 200 {"status": "ok", "uptimeSeconds": 124, "port": 9292, "transportReady": true}
+```
+
 ### GET /docs — документация
 
-HTML-страница со списком эндпоинтов (без авторизации).
+HTML-страница со списком всех эндпоинтов и ссылкой на OpenAPI-схему (без авторизации).
+
+### GET /openapi.json — OpenAPI-спецификация
+
+JSON-спецификация OpenAPI 3.0.3 (без авторизации).
 
 ---
 
 ## Сообщения (async API)
 
 Жизненный цикл: `scheduled → queued → sending → dispatched → delivered`
-(или `undelivered`/`failed`/`cancelled`). На desktop-транспорте заглушка
-`DesktopSmsSender` всегда успешна и доставку не трекает — сообщение
-остаётся в `dispatched`. На Android доставка подтверждается
-PendingIntent-отчётами (push + polling, окно 10 минут).
+(или `undelivered`/`failed`/`cancelled`). Доставка на Android подтверждается
+`PendingIntent`-отчётами (broadcast + polling в течение 10 минут).
 
 Объект сообщения:
 
@@ -167,9 +179,20 @@ curl 'http://127.0.0.1:9292/sms/messages/msg_ab12cd34ef56gh78ij90/events' \
 поллить и записывает событие `delivery_timeout` (статус остаётся
 `dispatched`).
 
+### DELETE /sms/messages/{id} — удалить запись сообщения
+
+Удаляет сообщение из локальной истории. Если сообщение сейчас активно
+(`queued` или `sending`), возвращается `409 {detail, status}`.
+
+```bash
+curl -X DELETE 'http://127.0.0.1:9292/sms/messages/msg_ab12cd34ef56gh78ij90' \
+  -H 'Authorization: Bearer <api-key>'
+# 200 {"deleted": "msg_ab12cd34ef56gh78ij90"} | 404 | 409
+```
+
 ### POST /sms/messages/batch — пакетное создание (202)
 
-Тело: `{"messages": [ {…}, … ]}` — каждый элемент как в `POST /sms/messages`.
+Тело: `{"messages": [ {…}, … ]}` (до 500 элементов за запрос) — каждый элемент как в `POST /sms/messages`.
 Возвращается частичный результат: принятые получают `id` и начальный статус,
 отклонённые — `status: "rejected"` и `error`. Общий ответ всегда `202`,
 если сам конверт валиден.
@@ -210,7 +233,7 @@ curl -X POST 'http://127.0.0.1:9292/sms/messages/msg_…/retry' \
 
 ### POST /sms/validate — проверка без отправки
 
-Тело: `number` + `text` (или `templateId`+`variables`). Всегда `200`
+Тело: `number` + `text` (или `templateId`+`variables`), опционально `sendAt` (ISO-8601). Всегда `200`
 (кроме `401`/битого JSON): валидность — в поле `valid`.
 
 ```bash
@@ -230,8 +253,8 @@ Query: `from`, `to`. Счётчики считаются по текущим с�
 curl 'http://127.0.0.1:9292/sms/stats?from=2026-12-13T00:00:00Z' \
   -H 'Authorization: Bearer <api-key>'
 # 200 {"from": "…", "to": null, "total": 128, "scheduled": 2, "queued": 1,
-#      "dispatched": 5, "delivered": 110, "failed": 3, "undelivered": 4,
-#      "cancelled": 3, "segments": 140}
+#      "sending": 0, "dispatched": 5, "delivered": 110, "failed": 3,
+#      "undelivered": 4, "cancelled": 3, "segments": 140}
 ```
 
 ---
@@ -244,14 +267,7 @@ curl 'http://127.0.0.1:9292/sms/stats?from=2026-12-13T00:00:00Z' \
 curl 'http://127.0.0.1:9292/sms/channel' -H 'Authorization: Bearer <api-key>'
 ```
 
-Desktop:
-
-```json
-{"transport": "desktop", "ready": true, "detail": "Desktop stub (no modem attached)"}
-```
-
-Android (дополнительно: `model`, `hasTelephony`, `sendSmsGranted`,
-`readSmsGranted`, `simState`, `operator`, `phoneType`, `subscriptionId`):
+Ответ (Android `SmsManager` и состояние SIM/разрешений):
 
 ```json
 {"transport": "android", "ready": true, "detail": "Android SmsManager",
@@ -260,13 +276,23 @@ Android (дополнительно: `model`, `hasTelephony`, `sendSmsGranted`,
  "phoneType": "gsm", "subscriptionId": 1}
 ```
 
+### GET /sms/logs — журнал сервера
+
+Query: `limit` (по умолчанию 50, макс. 500), `offset`. Возвращает последние записи API и диспетчера (новые первыми).
+
+```bash
+curl 'http://127.0.0.1:9292/sms/logs?limit=20' -H 'Authorization: Bearer <api-key>'
+# 200 {"items": ["[2026-12-13T22:00:00] ..."], "total": 12, "limit": 20, "offset": 0}
+```
+
 ---
 
 ## Входящие SMS (inbox)
 
-На Android при каждом запросе выполняется синхронизация из SMS provider
-(требуется `READ_SMS`); на desktop отдаётся только сохранённое содержимое
-`sms/inbox.json`.
+При входящем SMS (broadcast `SMS_RECEIVED`, требуется `RECEIVE_SMS`) сообщение
+сохраняется в реальном времени и отправляет webhook-событие `sms.received`.
+Дополнительно при обращении к `/sms/inbox` или `/sms/inbox/sync` выполняется
+синхронизация из системного `Telephony.Sms.Inbox` (требуется `READ_SMS`).
 
 ### GET /sms/inbox — список входящих
 
@@ -281,6 +307,13 @@ curl 'http://127.0.0.1:9292/sms/inbox?sender=+79990001122&limit=20' \
 # ], "total": 1, "limit": 20, "offset": 0}
 ```
 
+### POST /sms/inbox/sync — принудительная синхронизация входящих
+
+```bash
+curl -X POST 'http://127.0.0.1:9292/sms/inbox/sync' -H 'Authorization: Bearer <api-key>'
+# 200 {"added": 2, "total": 17}
+```
+
 ### GET /sms/inbox/{id} — одно входящее
 
 ```bash
@@ -288,15 +321,22 @@ curl 'http://127.0.0.1:9292/sms/inbox/sms_15' -H 'Authorization: Bearer <api-key
 # 200 {…} | 404 {"detail": "Inbox message not found"}
 ```
 
+### DELETE /sms/inbox/{id} — удалить входящее из локального хранилища
+
+```bash
+curl -X DELETE 'http://127.0.0.1:9292/sms/inbox/sms_15' -H 'Authorization: Bearer <api-key>'
+# 200 {"deleted": "sms_15"} | 404 {"detail": "Inbox message not found"}
+```
+
 ---
 
 ## Webhooks
 
-Подписка получает `POST` на каждый переход статуса сообщения, если событие
-входит в её список (`events` пустой/отсутствует — все события).
+Подписка получает `POST` на каждый переход статуса исходящего сообщения и при
+получении нового входящего SMS, если событие входит в её список (`events` пустой/отсутствует — все события).
 
 События: `sms.scheduled`, `sms.queued`, `sms.sending`, `sms.dispatched`,
-`sms.delivered`, `sms.undelivered`, `sms.failed`, `sms.cancelled`.
+`sms.delivered`, `sms.undelivered`, `sms.failed`, `sms.cancelled`, `sms.received`.
 Тест-пинг шлёт `sms.test`.
 
 ### POST /sms/webhooks — создать подписку (201)
@@ -324,6 +364,24 @@ private/loopback/link-local и не должен резолвиться в та�
 ```bash
 curl 'http://127.0.0.1:9292/sms/webhooks' -H 'Authorization: Bearer <api-key>'
 # 200 {"items": [ {…подписки…} ], "total": 1}
+```
+
+### GET /sms/webhooks/{id} — одна подписка
+
+```bash
+curl 'http://127.0.0.1:9292/sms/webhooks/whk_…' -H 'Authorization: Bearer <api-key>'
+# 200 {…подписка…} | 404 {"detail": "Webhook not found"}
+```
+
+### PUT / PATCH /sms/webhooks/{id} — обновить подписку
+
+Принимает любые из полей `url`, `events`, `secret`, `active`. Проверяет SSRF и список событий.
+
+```bash
+curl -X PATCH 'http://127.0.0.1:9292/sms/webhooks/whk_…' \
+  -H 'Content-Type: application/json' -H 'Authorization: Bearer <api-key>' \
+  -d '{"active": false, "events": ["sms.delivered", "sms.received"]}'
+# 200 {…обновлённая подписка…}
 ```
 
 ### POST /sms/webhooks/{id}/test — тестовый пинг
@@ -354,12 +412,31 @@ X-OpenSMS-Event: sms.delivered
 X-OpenSMS-Signature: sha256=<hex hmac-sha256 от сырого тела ключом secret>
 ```
 
+Для переходов исходящего сообщения:
+
 ```json
 {
   "event": "sms.delivered",
   "timestamp": "2026-12-13T22:00:05.000Z",
   "message": { …полный объект сообщения… },
   "detail": null
+}
+```
+
+Для входящего SMS (`event: "sms.received"`):
+
+```json
+{
+  "event": "sms.received",
+  "timestamp": "2026-12-13T22:01:00.000Z",
+  "message": null,
+  "detail": null,
+  "inboxMessage": {
+    "id": "sms_1734127260000_1",
+    "sender": "+79990001122",
+    "body": "Код 4821",
+    "receivedAt": "2026-12-13T22:01:00.000Z"
+  }
 }
 ```
 

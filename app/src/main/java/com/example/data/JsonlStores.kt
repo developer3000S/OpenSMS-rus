@@ -46,18 +46,27 @@ class InboxStore(smsDir: File) {
         messages.firstOrNull { it.id == id }
     }
 
-    fun mergeFromProvider(fresh: List<IncomingMessage>) = synchronized(lock) {
-        if (fresh.isEmpty()) return@synchronized
+    fun mergeFromProvider(fresh: List<IncomingMessage>): Int = synchronized(lock) {
+        if (fresh.isEmpty()) return@synchronized 0
         fun key(m: IncomingMessage): String {
             val ms = runCatching { Instant.parse(m.receivedAt).toEpochMilli() }.getOrDefault(0L)
             return "${m.sender}|$ms|${m.body}"
         }
         val known = messages.mapTo(HashSet()) { key(it) }
         val additions = fresh.filter { !known.contains(key(it)) }
-        if (additions.isEmpty()) return@synchronized
+        if (additions.isEmpty()) return@synchronized 0
         messages.addAll(additions)
         messages.sortBy { it.receivedAt }
         persistLocked()
+        additions.size
+    }
+
+    fun addIfNew(message: IncomingMessage): Boolean = mergeFromProvider(listOf(message)) > 0
+
+    fun delete(id: String): Boolean = synchronized(lock) {
+        val removed = messages.removeAll { it.id == id }
+        if (removed) persistLocked()
+        removed
     }
 
     data class Page(val items: List<IncomingMessage>, val total: Int)
@@ -196,6 +205,14 @@ class WebhookStore(smsDir: File) {
     fun add(subscription: WebhookSubscription) = synchronized(lock) {
         subscriptions.add(subscription)
         persistLocked()
+    }
+
+    fun update(subscription: WebhookSubscription): WebhookSubscription? = synchronized(lock) {
+        val idx = subscriptions.indexOfFirst { it.id == subscription.id }
+        if (idx < 0) return@synchronized null
+        subscriptions[idx] = subscription
+        persistLocked()
+        subscription
     }
 
     fun delete(id: String): Boolean = synchronized(lock) {

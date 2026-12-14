@@ -5,6 +5,7 @@ import com.example.data.InboxStore
 import com.example.data.MessageStore
 import com.example.data.TemplateStore
 import com.example.data.WebhookStore
+import com.example.domain.HealthStatus
 import com.example.domain.SmsMessage
 import com.example.domain.WebhookSubscription
 import com.example.domain.analyzeSmsText
@@ -13,18 +14,25 @@ import com.example.sms.SmsTransport
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
-import io.ktor.server.request.host
-import io.ktor.server.request.receiveText
+import io.ktor.server.request.receive
 import io.ktor.server.response.respondText
+import io.ktor.server.routing.IgnoreTrailingSlash
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
+import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -36,11 +44,11 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.security.SecureRandom
+import java.time.Duration
 import java.time.Instant
 
 class SmsHttpServer(
@@ -51,6 +59,7 @@ class SmsHttpServer(
     private val inboxStore: InboxStore? = null,
     private val templateStore: TemplateStore? = null,
     private val webhookStore: WebhookStore? = null,
+    private val logReader: (() -> List<String>)? = null,
     private val allowPrivateWebhooks: Boolean = false
 ) {
     private val json = Json {
@@ -59,17 +68,21 @@ class SmsHttpServer(
         explicitNulls = true
     }
     private val random = SecureRandom()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
     private var dispatcher: MessageDispatcher? = null
     private var webhookDispatcher: WebhookDispatcher? = null
+    private var incomingJob: Job? = null
+    private var startedAt: Instant? = null
+    private var boundPort: Int = 0
 
     @Volatile
     var isRunning: Boolean = false
         private set
 
     suspend fun start(port: Int, host: String = "0.0.0.0"): Int {
-        if (server != null) return port
+        if (server != null) return boundPort
 
         if (webhookStore != null) {
             webhookDispatcher = WebhookDispatcher(webhookStore, log, allowPrivate = allowPrivateWebhooks)
@@ -84,33 +97,49 @@ class SmsHttpServer(
             ).also { it.start() }
         }
 
+        incomingJob = scope.launch {
+            transport.incomingMessages.collect { incoming ->
+                val added = inboxStore?.addIfNew(incoming) ?: true
+                if (added) {
+                    log("Incoming SMS from: ${incoming.sender}")
+                    webhookDispatcher?.notifyIncoming(incoming)
+                }
+            }
+        }
+
         val engine = embeddedServer(CIO, port = port, host = host) {
+            install(IgnoreTrailingSlash)
             routing {
                 post("/sms") { handleLegacySms(call) }
-                post("/sms/") { handleLegacySms(call) }
-
                 post("/control") { handleControl(call) }
-                post("/control/") { handleControl(call) }
-
+                get("/health") { handleHealth(call) }
                 get("/docs") { handleDocs(call) }
+                get("/openapi.json") { handleOpenApi(call) }
 
                 post("/sms/messages/batch") { handleBatchMessages(call) }
                 post("/sms/messages") { handleCreateMessage(call) }
                 get("/sms/messages") { handleListMessages(call) }
                 get("/sms/messages/{id}/events") { handleMessageEvents(call) }
                 get("/sms/messages/{id}") { handleGetMessage(call) }
+                delete("/sms/messages/{id}") { handleDeleteMessage(call) }
                 post("/sms/messages/{id}/cancel") { handleCancelMessage(call) }
                 post("/sms/messages/{id}/retry") { handleRetryMessage(call) }
 
                 post("/sms/validate") { handleValidate(call) }
                 get("/sms/stats") { handleStats(call) }
                 get("/sms/channel") { handleChannel(call) }
+                get("/sms/logs") { handleLogs(call) }
 
+                post("/sms/inbox/sync") { handleSyncInbox(call) }
                 get("/sms/inbox") { handleListInbox(call) }
                 get("/sms/inbox/{id}") { handleGetInbox(call) }
+                delete("/sms/inbox/{id}") { handleDeleteInbox(call) }
 
                 post("/sms/webhooks") { handleCreateWebhook(call) }
                 get("/sms/webhooks") { handleListWebhooks(call) }
+                get("/sms/webhooks/{id}") { handleGetWebhook(call) }
+                put("/sms/webhooks/{id}") { handleUpdateWebhook(call) }
+                patch("/sms/webhooks/{id}") { handleUpdateWebhook(call) }
                 post("/sms/webhooks/{id}/test") { handleTestWebhook(call) }
                 delete("/sms/webhooks/{id}") { handleDeleteWebhook(call) }
 
@@ -122,7 +151,8 @@ class SmsHttpServer(
             }
         }
         engine.start(wait = false)
-        val boundPort = engine.engine.resolvedConnectors().firstOrNull()?.port ?: port
+        boundPort = engine.engine.resolvedConnectors().firstOrNull()?.port ?: port
+        startedAt = Instant.now()
         server = engine
         isRunning = true
         log("Ktor CIO API server started on port $boundPort")
@@ -130,11 +160,15 @@ class SmsHttpServer(
     }
 
     fun stop() {
+        incomingJob?.cancel()
+        incomingJob = null
         dispatcher?.stop()
         dispatcher = null
         webhookDispatcher = null
         server?.stop(gracePeriodMillis = 200, timeoutMillis = 1000)
         server = null
+        startedAt = null
+        boundPort = 0
         if (isRunning) {
             isRunning = false
             log("Ktor CIO API server stopped")
@@ -170,51 +204,192 @@ class SmsHttpServer(
         )
     }
 
+    private suspend fun readUtf8Body(call: ApplicationCall): String =
+        call.receive<ByteArray>().toString(Charsets.UTF_8)
+
     private suspend fun readJsonObject(call: ApplicationCall): JsonObject? {
         return try {
-            val raw = call.receiveText()
+            val raw = readUtf8Body(call)
             json.parseToJsonElement(raw).jsonObject
         } catch (_: Exception) {
             null
         }
     }
 
+    private suspend fun handleHealth(call: ApplicationCall) {
+        val uptime = startedAt?.let { Duration.between(it, Instant.now()).seconds.coerceAtLeast(0) } ?: 0L
+        val info = transport.channelInfo()
+        val payload = HealthStatus(
+            status = "ok",
+            uptimeSeconds = uptime,
+            port = boundPort,
+            transportReady = info.ready
+        )
+        respondJson(call, HttpStatusCode.OK, json.encodeToJsonElement(payload))
+    }
+
     private suspend fun handleLegacySms(call: ApplicationCall) {
         if (!authorize(call)) return
-        val item = readJsonObject(call)
-        if (item == null) {
+        val item = readJsonObject(call) ?: run {
             respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", "Invalid JSON body") })
             return
         }
-        val rawNumber = item["number"]?.jsonPrimitive?.contentOrNull
+        val rawNumber = (item["number"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
         val validPhone = cleanAndValidatePhone(rawNumber)
         if (validPhone == null) {
             log("Invalid phone number: $rawNumber")
             respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", "Invalid phone number") })
             return
         }
-        val text = item["text"]?.let { if (it is JsonPrimitive && it.isString) it.content else "" } ?: ""
+        val text = (item["text"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: ""
         val stat = transport.send(validPhone, text)
         if (stat) log("SMS dispatched to: $validPhone") else log("SMS failed to: $validPhone")
         respondJson(call, HttpStatusCode.OK, buildJsonObject { put("stat", stat) })
     }
 
     private suspend fun handleControl(call: ApplicationCall) {
-        val body = call.receiveText()
+        val body = readUtf8Body(call)
         call.respondText(body, ContentType.Application.Json, HttpStatusCode.OK)
     }
 
     private suspend fun handleDocs(call: ApplicationCall) {
         val html = """
-            <!doctype html><html><head><title>OpenSMS API</title></head><body>
-            <h1>OpenSMS API</h1>
-            <p>POST /sms/ with {"number":"+1234567890","text":"Hello"} and header <code>Authorization: Bearer &lt;api-key&gt;</code>.</p>
-            <p>Async API: POST /sms/messages, GET /sms/messages/{id}, GET /sms/messages/{id}/events,
-            POST /sms/messages/batch, POST /sms/messages/{id}/cancel, POST /sms/messages/{id}/retry,
-            POST /sms/validate, GET /sms/stats, GET /sms/channel, GET /sms/inbox, /sms/webhooks, /sms/templates.</p>
-            </body></html>
+            <!doctype html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1" />
+              <title>OpenSMS API Documentation</title>
+              <style>
+                body{font-family:system-ui,-apple-system,sans-serif;max-width:920px;margin:2rem auto;padding:0 1rem;color:#111827;line-height:1.5}
+                h1,h2{color:#17345C}
+                code{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-size:.9em}
+                pre{background:#111827;color:#f9fafb;padding:1rem;border-radius:8px;overflow:auto}
+                table{width:100%;border-collapse:collapse;margin:1rem 0}
+                th,td{border:1px solid #e5e7eb;padding:.55rem .75rem;text-align:left;vertical-align:top}
+                th{background:#f8fafc}
+                .badge{display:inline-block;padding:2px 6px;border-radius:4px;font-size:.75rem;font-weight:700;background:#0B4537;color:#fff}
+              </style>
+            </head>
+            <body>
+              <h1>OpenSMS Local HTTP API</h1>
+              <p>Authenticate <code>/sms/*</code> requests with <code>Authorization: Bearer &lt;api-key&gt;</code>. OpenAPI spec: <a href="/openapi.json"><code>/openapi.json</code></a>.</p>
+              <h2>System &amp; Legacy</h2>
+              <table>
+                <tr><th>Method</th><th>Path</th><th>Auth</th><th>Description</th></tr>
+                <tr><td><span class="badge">GET</span></td><td><code>/health</code></td><td>No</td><td>Server uptime, port, and telephony readiness</td></tr>
+                <tr><td><span class="badge">GET</span></td><td><code>/docs</code></td><td>No</td><td>HTML API documentation</td></tr>
+                <tr><td><span class="badge">GET</span></td><td><code>/openapi.json</code></td><td>No</td><td>OpenAPI 3.0.3 JSON specification</td></tr>
+                <tr><td><span class="badge">POST</span></td><td><code>/control/</code></td><td>No</td><td>Echo passthrough</td></tr>
+                <tr><td><span class="badge">POST</span></td><td><code>/sms/</code></td><td>Bearer</td><td>Legacy synchronous send &rarr; <code>{"stat":true}</code></td></tr>
+              </table>
+              <h2>Async Messages &amp; Diagnostics</h2>
+              <table>
+                <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+                <tr><td><span class="badge">POST</span></td><td><code>/sms/messages</code></td><td>Queue or schedule SMS (<code>202</code>), supports <code>clientRequestId</code>, <code>sendAt</code>, <code>templateId</code>+<code>variables</code></td></tr>
+                <tr><td><span class="badge">POST</span></td><td><code>/sms/messages/batch</code></td><td>Batch create up to 500 messages with partial success (<code>202</code>)</td></tr>
+                <tr><td><span class="badge">GET</span></td><td><code>/sms/messages</code></td><td>Filter by <code>status</code>, <code>number</code>, <code>from</code>, <code>to</code>, <code>limit</code>, <code>offset</code></td></tr>
+                <tr><td><span class="badge">GET</span></td><td><code>/sms/messages/{id}</code></td><td>Get single message status &amp; events</td></tr>
+                <tr><td><span class="badge">DELETE</span></td><td><code>/sms/messages/{id}</code></td><td>Delete non-active message record (<code>409</code> if queued/sending)</td></tr>
+                <tr><td><span class="badge">GET</span></td><td><code>/sms/messages/{id}/events</code></td><td>Get status transition history</td></tr>
+                <tr><td><span class="badge">POST</span></td><td><code>/sms/messages/{id}/cancel</code></td><td>Cancel scheduled message</td></tr>
+                <tr><td><span class="badge">POST</span></td><td><code>/sms/messages/{id}/retry</code></td><td>Retry failed/undelivered/cancelled message</td></tr>
+                <tr><td><span class="badge">POST</span></td><td><code>/sms/validate</code></td><td>Validate number, text/template, encoding &amp; segments without sending</td></tr>
+                <tr><td><span class="badge">GET</span></td><td><code>/sms/stats</code></td><td>Aggregated counts per status &amp; total segments</td></tr>
+                <tr><td><span class="badge">GET</span></td><td><code>/sms/channel</code></td><td>Telephony, SIM, operator &amp; permission readiness</td></tr>
+                <tr><td><span class="badge">GET</span></td><td><code>/sms/logs</code></td><td>Recent server and dispatcher logs (<code>limit</code>, <code>offset</code>)</td></tr>
+              </table>
+              <h2>Inbox, Webhooks &amp; Templates</h2>
+              <table>
+                <tr><th>Method</th><th>Path</th><th>Description</th></tr>
+                <tr><td><span class="badge">GET</span></td><td><code>/sms/inbox</code></td><td>Sync &amp; list incoming SMS (<code>sender</code>, <code>from</code>, <code>to</code>, <code>limit</code>, <code>offset</code>)</td></tr>
+                <tr><td><span class="badge">POST</span></td><td><code>/sms/inbox/sync</code></td><td>Trigger immediate Android SMS inbox sync</td></tr>
+                <tr><td><span class="badge">GET</span></td><td><code>/sms/inbox/{id}</code></td><td>Get single incoming SMS</td></tr>
+                <tr><td><span class="badge">DELETE</span></td><td><code>/sms/inbox/{id}</code></td><td>Delete stored incoming SMS record</td></tr>
+                <tr><td><span class="badge">POST / GET</span></td><td><code>/sms/webhooks</code></td><td>Create or list webhook subscriptions (SSRF-protected)</td></tr>
+                <tr><td><span class="badge">GET / PUT / PATCH / DELETE</span></td><td><code>/sms/webhooks/{id}</code></td><td>Inspect, update, or remove a webhook subscription</td></tr>
+                <tr><td><span class="badge">POST</span></td><td><code>/sms/webhooks/{id}/test</code></td><td>Send test ping (<code>sms.test</code>)</td></tr>
+                <tr><td><span class="badge">GET / POST</span></td><td><code>/sms/templates</code></td><td>List or create <code>{{variable}}</code> templates</td></tr>
+                <tr><td><span class="badge">GET / PUT / DELETE</span></td><td><code>/sms/templates/{id}</code></td><td>Read, update, or delete template</td></tr>
+              </table>
+              <p>Webhook events: <code>sms.scheduled</code>, <code>sms.queued</code>, <code>sms.sending</code>, <code>sms.dispatched</code>, <code>sms.delivered</code>, <code>sms.undelivered</code>, <code>sms.failed</code>, <code>sms.cancelled</code>, <code>sms.received</code>.</p>
+            </body>
+            </html>
         """.trimIndent()
         call.respondText(html, ContentType.Text.Html, HttpStatusCode.OK)
+    }
+
+    private suspend fun handleOpenApi(call: ApplicationCall) {
+        val spec = buildJsonObject {
+            put("openapi", "3.0.3")
+            put("info", buildJsonObject {
+                put("title", "OpenSMS Gateway API")
+                put("version", "1.1.0")
+                put("description", "Local HTTP SMS API gateway for Android")
+            })
+            put("components", buildJsonObject {
+                put("securitySchemes", buildJsonObject {
+                    put("bearerAuth", buildJsonObject {
+                        put("type", "http")
+                        put("scheme", "bearer")
+                    })
+                })
+            })
+            put("paths", buildJsonObject {
+                fun op(summary: String, secured: Boolean = true) = buildJsonObject {
+                    put("summary", summary)
+                    if (secured) {
+                        put("security", buildJsonArray { add(buildJsonObject { put("bearerAuth", buildJsonArray {}) }) })
+                    }
+                    put("responses", buildJsonObject { put("200", buildJsonObject { put("description", "OK") }) })
+                }
+                put("/health", buildJsonObject { put("get", op("Health check", secured = false)) })
+                put("/sms/", buildJsonObject { put("post", op("Legacy synchronous SMS send")) })
+                put("/sms/messages", buildJsonObject {
+                    put("post", op("Create async SMS message"))
+                    put("get", op("List SMS messages"))
+                })
+                put("/sms/messages/batch", buildJsonObject { put("post", op("Batch create SMS messages")) })
+                put("/sms/messages/{id}", buildJsonObject {
+                    put("get", op("Get SMS message"))
+                    put("delete", op("Delete non-active SMS message"))
+                })
+                put("/sms/messages/{id}/events", buildJsonObject { put("get", op("Get message status history")) })
+                put("/sms/messages/{id}/cancel", buildJsonObject { put("post", op("Cancel scheduled message")) })
+                put("/sms/messages/{id}/retry", buildJsonObject { put("post", op("Retry failed/undelivered/cancelled message")) })
+                put("/sms/validate", buildJsonObject { put("post", op("Validate number and text/template")) })
+                put("/sms/stats", buildJsonObject { put("get", op("Get message statistics")) })
+                put("/sms/channel", buildJsonObject { put("get", op("Get telephony channel status")) })
+                put("/sms/logs", buildJsonObject { put("get", op("Get server logs")) })
+                put("/sms/inbox", buildJsonObject { put("get", op("List incoming SMS")) })
+                put("/sms/inbox/sync", buildJsonObject { put("post", op("Sync Android SMS inbox")) })
+                put("/sms/inbox/{id}", buildJsonObject {
+                    put("get", op("Get incoming SMS"))
+                    put("delete", op("Delete stored incoming SMS"))
+                })
+                put("/sms/webhooks", buildJsonObject {
+                    put("post", op("Create webhook subscription"))
+                    put("get", op("List webhook subscriptions"))
+                })
+                put("/sms/webhooks/{id}", buildJsonObject {
+                    put("get", op("Get webhook subscription"))
+                    put("put", op("Update webhook subscription"))
+                    put("patch", op("Partially update webhook subscription"))
+                    put("delete", op("Delete webhook subscription"))
+                })
+                put("/sms/webhooks/{id}/test", buildJsonObject { put("post", op("Test webhook subscription")) })
+                put("/sms/templates", buildJsonObject {
+                    put("get", op("List templates"))
+                    put("post", op("Create template"))
+                })
+                put("/sms/templates/{id}", buildJsonObject {
+                    put("get", op("Get template"))
+                    put("put", op("Update template"))
+                    put("delete", op("Delete template"))
+                })
+            })
+        }
+        respondJson(call, HttpStatusCode.OK, spec)
     }
 
     // ---------------- Async Messages API ----------------
@@ -268,7 +443,15 @@ class SmsHttpServer(
             rendered
         }
 
-        val clientRequestId = (item["clientRequestId"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        val rawClientRequestId = item["clientRequestId"]
+        val clientRequestId = when (rawClientRequestId) {
+            null, is JsonNull -> null
+            is JsonPrimitive -> if (rawClientRequestId.isString) rawClientRequestId.content else {
+                return null to "Field \"clientRequestId\" must be a string"
+            }
+            else -> return null to "Field \"clientRequestId\" must be a string"
+        }
+
         if (!clientRequestId.isNullOrEmpty()) {
             val existing = store.byClientRequestId(clientRequestId)
             if (existing != null) return existing to null
@@ -340,6 +523,10 @@ class SmsHttpServer(
             respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", "Field \"messages\" must be a non-empty array") })
             return
         }
+        if (rawList.size > MAX_BATCH_SIZE) {
+            respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", "Batch size exceeds maximum of $MAX_BATCH_SIZE") })
+            return
+        }
         val results = buildJsonArray {
             for (entry in rawList) {
                 if (entry !is JsonObject) {
@@ -351,7 +538,7 @@ class SmsHttpServer(
                 }
                 val (created, error) = enqueue(store, entry)
                 if (created == null) {
-                    val reqId = (entry["clientRequestId"] as? JsonPrimitive)?.contentOrNull
+                    val reqId = (entry["clientRequestId"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
                     add(buildJsonObject {
                         if (reqId != null) put("clientRequestId", reqId) else put("clientRequestId", JsonNull)
                         put("status", "rejected")
@@ -378,7 +565,8 @@ class SmsHttpServer(
         }
         val q = call.request.queryParameters
         val status = q["status"]
-        val number = q["number"]?.let { cleanAndValidatePhone(it) }
+        val numberRaw = q["number"]
+        val number = numberRaw?.let { cleanAndValidatePhone(it) ?: it }
         val from = q["from"]?.let { runCatching { Instant.parse(it) }.getOrNull() }
         val to = q["to"]?.let { runCatching { Instant.parse(it) }.getOrNull() }
         val limit = (q["limit"]?.toIntOrNull() ?: 50).coerceIn(1, 500)
@@ -405,6 +593,28 @@ class SmsHttpServer(
             return
         }
         respondJson(call, HttpStatusCode.OK, json.encodeToJsonElement(message))
+    }
+
+    private suspend fun handleDeleteMessage(call: ApplicationCall) {
+        if (!authorize(call)) return
+        val store = messageStore ?: run {
+            respondJson(call, HttpStatusCode.NotImplemented, buildJsonObject { put("detail", "Messages API is not enabled") })
+            return
+        }
+        val id = call.parameters["id"] ?: ""
+        val message = store.byId(id) ?: run {
+            respondJson(call, HttpStatusCode.NotFound, buildJsonObject { put("detail", "Message not found") })
+            return
+        }
+        if (message.status == SmsMessage.STATUS_QUEUED || message.status == SmsMessage.STATUS_SENDING) {
+            respondJson(call, HttpStatusCode.Conflict, buildJsonObject {
+                put("detail", "Cannot delete a message while it is ${message.status}")
+                put("status", message.status)
+            })
+            return
+        }
+        store.delete(id)
+        respondJson(call, HttpStatusCode.OK, buildJsonObject { put("deleted", id) })
     }
 
     private suspend fun handleMessageEvents(call: ApplicationCall) {
@@ -503,6 +713,16 @@ class SmsHttpServer(
                 rendered
             }
         }
+
+        val rawSendAt = item["sendAt"]
+        if (rawSendAt != null && rawSendAt !is JsonNull) {
+            if (rawSendAt !is JsonPrimitive || !rawSendAt.isString ||
+                runCatching { Instant.parse(rawSendAt.content) }.isFailure
+            ) {
+                errors.add("Invalid \"sendAt\" timestamp")
+            }
+        }
+
         val info = if (!text.isNullOrEmpty()) analyzeSmsText(text) else null
         respondJson(call, HttpStatusCode.OK, buildJsonObject {
             put("valid", errors.isEmpty())
@@ -541,6 +761,7 @@ class SmsHttpServer(
             put("total", total)
             put("scheduled", counts[SmsMessage.STATUS_SCHEDULED] ?: 0)
             put("queued", counts[SmsMessage.STATUS_QUEUED] ?: 0)
+            put("sending", counts[SmsMessage.STATUS_SENDING] ?: 0)
             put("dispatched", counts[SmsMessage.STATUS_DISPATCHED] ?: 0)
             put("delivered", counts[SmsMessage.STATUS_DELIVERED] ?: 0)
             put("failed", counts[SmsMessage.STATUS_FAILED] ?: 0)
@@ -556,15 +777,49 @@ class SmsHttpServer(
         respondJson(call, HttpStatusCode.OK, json.encodeToJsonElement(info))
     }
 
+    private suspend fun handleLogs(call: ApplicationCall) {
+        if (!authorize(call)) return
+        val reader = logReader ?: run {
+            respondJson(call, HttpStatusCode.NotImplemented, buildJsonObject { put("detail", "Logs API is not enabled") })
+            return
+        }
+        val q = call.request.queryParameters
+        val limit = (q["limit"]?.toIntOrNull() ?: 50).coerceIn(1, 500)
+        val offset = (q["offset"]?.toIntOrNull() ?: 0).coerceAtLeast(0)
+        val all = reader().asReversed()
+        val total = all.size
+        val paged = if (offset >= total) emptyList() else all.subList(offset, minOf(total, offset + limit))
+        respondJson(call, HttpStatusCode.OK, buildJsonObject {
+            put("items", json.encodeToJsonElement(paged))
+            put("total", total)
+            put("limit", limit)
+            put("offset", offset)
+        })
+    }
+
     // ---------------- Inbox API ----------------
 
-    private suspend fun syncInboxIfPossible(store: InboxStore) {
-        try {
+    private suspend fun syncInboxIfPossible(store: InboxStore): Int {
+        return try {
             val fresh = transport.readInbox(limit = 200)
             store.mergeFromProvider(fresh)
         } catch (e: Exception) {
             log("Inbox sync failed: ${e.message ?: e}")
+            0
         }
+    }
+
+    private suspend fun handleSyncInbox(call: ApplicationCall) {
+        if (!authorize(call)) return
+        val store = inboxStore ?: run {
+            respondJson(call, HttpStatusCode.NotImplemented, buildJsonObject { put("detail", "Inbox API is not enabled") })
+            return
+        }
+        val added = syncInboxIfPossible(store)
+        respondJson(call, HttpStatusCode.OK, buildJsonObject {
+            put("added", added)
+            put("total", store.all().size)
+        })
     }
 
     private suspend fun handleListInbox(call: ApplicationCall) {
@@ -606,12 +861,40 @@ class SmsHttpServer(
         respondJson(call, HttpStatusCode.OK, json.encodeToJsonElement(item))
     }
 
+    private suspend fun handleDeleteInbox(call: ApplicationCall) {
+        if (!authorize(call)) return
+        val store = inboxStore ?: run {
+            respondJson(call, HttpStatusCode.NotImplemented, buildJsonObject { put("detail", "Inbox API is not enabled") })
+            return
+        }
+        val id = call.parameters["id"] ?: ""
+        if (!store.delete(id)) {
+            respondJson(call, HttpStatusCode.NotFound, buildJsonObject { put("detail", "Inbox message not found") })
+            return
+        }
+        respondJson(call, HttpStatusCode.OK, buildJsonObject { put("deleted", id) })
+    }
+
     // ---------------- Webhooks API ----------------
 
     private fun newWebhookId(): String {
         val chars = "0123456789abcdefghijklmnopqrstuvwxyz"
         val suffix = buildString(16) { repeat(16) { append(chars[random.nextInt(chars.length)]) } }
         return "whk_$suffix"
+    }
+
+    private suspend fun parseWebhookEvents(eventsRaw: JsonElement?): Pair<List<String>?, String?> {
+        if (eventsRaw == null || eventsRaw is JsonNull) return emptyList<String>() to null
+        if (eventsRaw !is JsonArray) return null to "Field \"events\" must be an array"
+        val events = mutableListOf<String>()
+        for (e in eventsRaw) {
+            val ev = (e as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            if (ev == null || ev !in WEBHOOK_EVENTS) {
+                return null to "Unknown webhook event: $ev"
+            }
+            events.add(ev)
+        }
+        return events to null
     }
 
     private suspend fun handleCreateWebhook(call: ApplicationCall) {
@@ -629,21 +912,10 @@ class SmsHttpServer(
             respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", "Field \"url\" is required") })
             return
         }
-        val events = mutableListOf<String>()
-        val eventsRaw = item["events"]
-        if (eventsRaw != null && eventsRaw !is JsonNull) {
-            if (eventsRaw !is JsonArray) {
-                respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", "Field \"events\" must be an array") })
-                return
-            }
-            for (e in eventsRaw) {
-                val ev = (e as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-                if (ev == null || ev !in WEBHOOK_EVENTS) {
-                    respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", "Unknown webhook event: $ev") })
-                    return
-                }
-                events.add(ev)
-            }
+        val (events, eventsErr) = parseWebhookEvents(item["events"])
+        if (events == null) {
+            respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", eventsErr ?: "Invalid events") })
+            return
         }
         val secretEl = item["secret"]
         val secret = when (secretEl) {
@@ -701,6 +973,105 @@ class SmsHttpServer(
             put("items", json.encodeToJsonElement(items))
             put("total", items.size)
         })
+    }
+
+    private suspend fun handleGetWebhook(call: ApplicationCall) {
+        if (!authorize(call)) return
+        val store = webhookStore ?: run {
+            respondJson(call, HttpStatusCode.NotImplemented, buildJsonObject { put("detail", "Webhooks API is not enabled") })
+            return
+        }
+        val id = call.parameters["id"] ?: ""
+        val sub = store.byId(id) ?: run {
+            respondJson(call, HttpStatusCode.NotFound, buildJsonObject { put("detail", "Webhook not found") })
+            return
+        }
+        respondJson(call, HttpStatusCode.OK, json.encodeToJsonElement(sub))
+    }
+
+    private suspend fun handleUpdateWebhook(call: ApplicationCall) {
+        if (!authorize(call)) return
+        val store = webhookStore ?: run {
+            respondJson(call, HttpStatusCode.NotImplemented, buildJsonObject { put("detail", "Webhooks API is not enabled") })
+            return
+        }
+        val id = call.parameters["id"] ?: ""
+        val existing = store.byId(id) ?: run {
+            respondJson(call, HttpStatusCode.NotFound, buildJsonObject { put("detail", "Webhook not found") })
+            return
+        }
+        val item = readJsonObject(call) ?: run {
+            respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", "Invalid JSON body") })
+            return
+        }
+
+        val newUrl = if (item.containsKey("url")) {
+            val u = (item["url"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            if (u.isNullOrEmpty()) {
+                respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", "Field \"url\" must be a non-empty string") })
+                return
+            }
+            val wh = webhookDispatcher ?: WebhookDispatcher(store, log, allowPrivate = allowPrivateWebhooks)
+            val invalid = wh.validateUrl(u)
+            if (invalid != null) {
+                respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", invalid) })
+                return
+            }
+            u
+        } else {
+            existing.url
+        }
+
+        val newEvents = if (item.containsKey("events")) {
+            val (parsed, err) = parseWebhookEvents(item["events"])
+            if (parsed == null) {
+                respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", err ?: "Invalid events") })
+                return
+            }
+            parsed
+        } else {
+            existing.events
+        }
+
+        val newSecret = if (item.containsKey("secret")) {
+            val secretEl = item["secret"]
+            when (secretEl) {
+                null, is JsonNull -> null
+                is JsonPrimitive -> if (secretEl.isString) secretEl.content else {
+                    respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", "Field \"secret\" must be a string") })
+                    return
+                }
+                else -> {
+                    respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", "Field \"secret\" must be a string") })
+                    return
+                }
+            }
+        } else {
+            existing.secret
+        }
+
+        val newActive = if (item.containsKey("active")) {
+            val activeEl = item["active"]
+            (activeEl as? JsonPrimitive)?.booleanOrNull ?: run {
+                respondJson(call, HttpStatusCode.BadRequest, buildJsonObject { put("detail", "Field \"active\" must be a boolean") })
+                return
+            }
+        } else {
+            existing.active
+        }
+
+        val updated = store.update(
+            existing.copy(
+                url = newUrl,
+                events = newEvents,
+                secret = newSecret,
+                active = newActive
+            )
+        ) ?: run {
+            respondJson(call, HttpStatusCode.NotFound, buildJsonObject { put("detail", "Webhook not found") })
+            return
+        }
+        respondJson(call, HttpStatusCode.OK, json.encodeToJsonElement(updated))
     }
 
     private suspend fun handleDeleteWebhook(call: ApplicationCall) {
@@ -825,6 +1196,7 @@ class SmsHttpServer(
     }
 
     companion object {
+        const val MAX_BATCH_SIZE = 500
         val WEBHOOK_EVENTS = setOf(
             "sms.scheduled",
             "sms.queued",
@@ -833,7 +1205,8 @@ class SmsHttpServer(
             "sms.delivered",
             "sms.undelivered",
             "sms.failed",
-            "sms.cancelled"
+            "sms.cancelled",
+            "sms.received"
         )
     }
 }

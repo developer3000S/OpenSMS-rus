@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.emptyFlow
 
 interface SmsTransport {
     val deliveryReports: Flow<Pair<String, DeliveryOutcome>> get() = emptyFlow()
+    val incomingMessages: Flow<IncomingMessage> get() = emptyFlow()
 
     suspend fun send(phone: String, message: String): Boolean
 

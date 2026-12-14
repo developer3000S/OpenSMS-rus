@@ -89,7 +89,8 @@ class AppContainer(context: Context) {
                 messageStore = messageStore,
                 inboxStore = inboxStore,
                 templateStore = templateStore,
-                webhookStore = webhookStore
+                webhookStore = webhookStore,
+                logReader = { logService.getApiLogs() }
             )
             val boundPort = srv.start(port)
             httpServer = srv
